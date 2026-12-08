@@ -1,0 +1,5 @@
+project:
+  type: default
+  output-dir: docs      # pasta que o GitHub Pages vai publicar
+  render:
+    - index.qmd         # evita renderizar o README.md
