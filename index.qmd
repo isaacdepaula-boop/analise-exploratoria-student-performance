@@ -1,0 +1,876 @@
+---
+title: "Desempenho em Língua Portuguesa de estudantes secundaristas portugueses: uma análise exploratória"
+subtitle: "Trabalho Prático de Análise Exploratória de Dados — Bacharelado em Estatística, UFAM"
+author: "Isaac Santos de Paula"
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt-BR
+format:
+  html:
+    toc: true
+    toc-title: "Sumário"
+    number-sections: true
+    code-fold: show
+    code-tools: true
+    embed-resources: true
+    theme: cosmo
+    fig-align: center
+    fig-width: 7
+    fig-height: 4.5
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)   # dplyr, tidyr, ggplot2, readr, tibble...
+library(knitr)       # tabelas com kable()
+
+options(OutDec = ",")                 # vírgula decimal nas saídas
+options(knitr.kable.NA = "")          # células NA aparecem vazias
+theme_set(theme_minimal(base_size = 12))
+
+# Formata números com vírgula decimal (útil no texto)
+fmt <- function(x, d = 2) formatC(x, format = "f", digits = d, decimal.mark = ",")
+
+# Variância descritiva (divisor n), conforme pedido na Etapa 5
+var_pop <- function(x) mean((x - mean(x))^2)
+```
+
+# Introdução
+
+Este relatório apresenta uma análise exploratória do conjunto de dados *Student Performance*, do *UCI Machine Learning Repository*, restrito ao arquivo `student-por.csv` com o desempenho em Língua Portuguesa de estudantes de duas escolas secundárias de Portugal. O trabalho é **descritivo**: não são empregados testes de hipóteses nem intervalos de confiança, e as associações observadas **não** são interpretadas como relações de causa e efeito. As conclusões valem apenas para os estudantes presentes no banco.
+
+Ao longo do texto segui a sequência *pergunta → procedimento → resultado → interpretação*. Todos os resultados são gerados pelos códigos exibidos no próprio relatório.
+
+# Conhecimento e organização dos dados
+
+## Leitura e estrutura do banco
+
+```{r}
+#| label: dados_bruto
+#| echo: false
+
+dados_bruto <- read.csv("student-por.csv", sep = ";", stringsAsFactors = FALSE)
+
+n_obs <- nrow(dados_bruto)
+n_var <- ncol(dados_bruto)
+```
+
+O banco possui **`r n_obs` observações** (estudantes) e **`r n_var` variáveis**.
+
+Os nomes das variáveis são: `r paste(names(dados_bruto), collapse = ", ")`.
+
+## Classificação das variáveis
+
+A @tbl-classificacao apresenta as variáveis selecionadas: quatro qualitativas (duas nominais e duas ordinais), uma quantitativa discreta e três outras quantitativas.
+
+```{r}
+#| label: tbl-classificacao
+#| tbl-cap: "Classificação das variáveis selecionadas."
+#| echo: false
+
+classificacao <- tribble(
+  ~Variável,    ~Significado,                                             ~Classificação,                 ~`Unidade / escala`,
+  "school",     "Escola frequentada",                                     "Qualitativa nominal",          "GP = Gabriel Pereira; MS = Mousinho da Silveira",
+  "address",    "Tipo de residência do estudante",                        "Qualitativa nominal",          "U = urbana; R = rural",
+  "Medu",       "Escolaridade da mãe",                                    "Qualitativa ordinal",          "0 = nenhuma; 1 = ensino primário (até 4º ano); 2 = 5º ao 9º ano; 3 = ensino secundário; 4 = ensino superior",
+  "studytime",  "Tempo semanal de estudo",                                "Qualitativa ordinal",          "1 = menos de 2 h; 2 = 2 a 5 h; 3 = 5 a 10 h; 4 = mais de 10 h",
+  "absences",   "Número de faltas escolares",                             "Quantitativa discreta",        "nº de faltas (contagem)",
+  "age",        "Idade do estudante",                                     "Quantitativa contínua (registrada em anos completos)", "anos",
+  "G1",         "Nota do 1º período em Língua Portuguesa",                "Quantitativa (nota inteira, tratada como contínua)",   "pontos, escala de 0 a 20",
+  "G3",         "Nota final em Língua Portuguesa",                        "Quantitativa (nota inteira, tratada como contínua)",   "pontos, escala de 0 a 20"
+)
+
+kable(classificacao)
+```
+
+Observação: `age`, `G1` e `G3` são registradas apenas com valores inteiros. Do ponto de vista estritamente prático seriam discretas, mas representam grandezas de natureza contínua (tempo de vida e desempenho medido em escala quase contínua) e, por isso, são tratadas como quantitativas contínuas neste trabalho.
+
+## Qualidade dos dados
+
+Investigamos a presença de valores ausentes, duplicatas, valores fora das faixas esperadas, inconsistências entre variáveis e problemas de codificação.
+
+### Valores ausentes, vazios e duplicatas
+
+```{r}
+#| label: qualidade-ausentes
+#| echo: false
+
+ausentes <- sum(is.na(dados_bruto))
+vazios   <- sum(dados_bruto == "", na.rm = TRUE)
+duplic   <- sum(duplicated(dados_bruto))
+
+tibble(
+  Verificação = c("Valores ausentes (NA)", "Campos vazios (\"\")", "Linhas duplicadas"),
+  Quantidade  = c(ausentes, vazios, duplic)
+) |> kable()
+```
+
+O banco não apresenta valores ausentes, campos vazios nem linhas duplicadas.
+
+### Valores fora das faixas esperadas
+
+As faixas esperadas seguem a documentação do repositório (escalas de 1 a 5, nota de 0 a 20 etc.).
+
+```{r}
+#| label: tbl-faixas
+#| tbl-cap: "Faixa observada versus faixa esperada das variáveis numéricas."
+#| echo: false
+
+faixas <- tibble(
+  variavel = c("age", "Medu", "Fedu", "traveltime", "studytime", "failures",
+               "famrel", "freetime", "goout", "Dalc", "Walc", "health",
+               "absences", "G1", "G2", "G3"),
+  min_esp  = c(15, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0),
+  max_esp  = c(22, 4, 4, 4, 4, 3, 5, 5, 5, 5, 5, 5, 93, 20, 20, 20)
+)
+
+faixas_obs <- dados_bruto |>
+  summarise(across(all_of(faixas$variavel), list(min = min, max = max))) |>
+  pivot_longer(everything(), names_to = c("variavel", ".value"), names_sep = "_")
+
+faixas |>
+  left_join(faixas_obs, by = "variavel") |>
+  mutate(fora_da_faixa = ifelse(min < min_esp | max > max_esp, "Sim", "Não")) |>
+  select(Variável = variavel, `Mín. esperado` = min_esp, `Máx. esperado` = max_esp,
+         `Mín. observado` = min, `Máx. observado` = max, `Fora da faixa?` = fora_da_faixa) |>
+  kable()
+```
+
+Nenhuma variável apresenta valores fora das faixas esperadas, portanto não há valores aparentemente impossíveis. Os valores extremos de `age` (até 22 anos) e `absences` (até 32 faltas) são incomuns, mas plausíveis (por exemplo, estudantes repetentes), e foram mantidos.
+
+### Inconsistências entre variáveis
+
+```{r}
+#| label: tbl-inconsistencias
+#| tbl-cap: "Verificações de consistência entre as notas e as faltas."
+#| echo: false
+
+inconsistencias <- dados_bruto |>
+  summarise(
+    `G3 = 0`                              = sum(G3 == 0),
+    `G3 = 0 e G2 > 0`                     = sum(G3 == 0 & G2 > 0),
+    `G3 = 0 e absences = 0`               = sum(G3 == 0 & absences == 0),
+    `G2 = 0`                              = sum(G2 == 0),
+    `G1 = 0`                              = sum(G1 == 0),
+    `G3 menor que G1 em mais de 5 pontos` = sum(G3 < G1 - 5)
+  ) |>
+  pivot_longer(everything(), names_to = "Situação", values_to = "Nº de estudantes")
+
+kable(inconsistencias)
+```
+
+```{r}
+#| label: tbl-zeros
+#| tbl-cap: "Estudantes com nota final igual a zero (número da linha no arquivo)."
+#| echo: false
+
+dados_bruto |>
+  mutate(obs = row_number()) |>
+  filter(G3 == 0) |>
+  select(obs, school, G1, G2, G3, absences, failures) |>
+  kable()
+```
+
+Há `r sum(dados_bruto$G3 == 0)` estudantes com `G3 = 0`. Todos eles têm **zero faltas**, e vários tinham notas positivas no período anterior (`G2 > 0`). Um zero na nota final de quem frequentou todas as aulas é pouco compatível com um desempenho "real" de zero pontos: é possível que esses zeros representem abandono, falta de avaliação ou ausência de registro da nota, e não uma prova com nota nula. Como o banco não traz essa informação, **não é possível confirmar a causa**. Esses casos são mantidos e serão discutidos como possíveis observações atípicas ao longo do trabalho.
+
+### Problemas de codificação
+
+```{r}
+#| label: tbl-categorias
+#| tbl-cap: "Categorias observadas nas variáveis qualitativas lidas como texto."
+#| echo: false
+
+dados_bruto |>
+  select(where(is.character)) |>
+  pivot_longer(everything(), names_to = "variavel", values_to = "categoria") |>
+  count(variavel, categoria) |>
+  group_by(variavel) |>
+  summarise(`Categorias (frequência)` = paste0(categoria, " (", n, ")", collapse = "; ")) |>
+  rename(Variável = variavel) |>
+  kable()
+```
+
+```{r}
+#| label: classes-lidas
+#| echo: false
+
+sapply(dados_bruto[c("absences", "G1", "G2", "G3")], class)
+```
+
+Observações sobre codificação:
+
+- As categorias das variáveis de texto são consistentes (sem variações de grafia ou maiúsculas/minúsculas).
+- No arquivo original, `absences`, `G1` e `G2` aparecem entre aspas (como texto), ao contrário de `G3`. A conversão explícita para número, feita a seguir, garante o tipo correto, seja qual for a versão do R.
+- Variáveis como `Medu`, `studytime` e `famrel` são **códigos numéricos de categorias ordinais**; não são medidas contínuas, e operações como a média devem ser interpretadas com cautela.
+- A variável `failures` tem valor máximo 3, de modo que o último valor é interpretado como "3 ou mais" reprovações anteriores.
+
+### Modificações realizadas
+
+```{r}
+#| label: preparo
+#| echo: false
+
+dados <- dados_bruto |>
+  mutate(
+    across(c(absences, G1, G2, G3), as.numeric),
+    school  = factor(school, levels = c("GP", "MS")),
+    address = factor(address, levels = c("U", "R"), labels = c("Urbana", "Rural"))
+  )
+
+stopifnot(nrow(dados) == n_obs, ncol(dados) == n_var)
+```
+
+As únicas alterações foram **de tipo/rótulo**, não de conteúdo: (i) conversão de `absences`, `G1`, `G2` e `G3` para numérico; (ii) transformação de `school` e `address` em fatores, com `address` recodificada para "Urbana" e "Rural" para facilitar a leitura de tabelas e gráficos. **Nenhuma observação foi excluída ou alterada**, inclusive os zeros em `G3`, pois não há evidência suficiente para classificá-los como erros.
+
+# Análise exploratória univariada: nota final (G3)
+
+## Distribuição de frequências
+
+A variável `G3` assume apenas valores inteiros entre `r min(dados$G3)` e `r max(dados$G3)`. Por ser uma variável com poucos valores distintos (`r n_distinct(dados$G3)`), a distribuição de frequências foi construída **por valor**, sem agrupamento em classes, o que evita perda de informação. Valores de nota não listados na @tbl-freq-g3 têm frequência zero.
+
+```{r}
+#| label: tbl-freq-g3
+#| tbl-cap: "Distribuição de frequências da nota final (G3)."
+#| echo: false
+
+tab_g3 <- dados |>
+  count(G3, name = "fi") |>
+  mutate(fr = fi / sum(fi),
+         pct = 100 * fr,
+         Fi = cumsum(fi),
+         Fpct = cumsum(pct))
+
+tab_g3_total <- tab_g3 |>
+  mutate(G3 = as.character(G3)) |>
+  bind_rows(tibble(G3 = "Total", fi = sum(tab_g3$fi),
+                   fr = sum(tab_g3$fr), pct = sum(tab_g3$pct)))
+
+kable(tab_g3_total,
+      digits = c(0, 0, 4, 2, 0, 2),
+      col.names = c("Nota (G3)", "Freq. absoluta", "Freq. relativa",
+                    "Freq. percentual (%)", "Freq. abs. acumulada",
+                    "Freq. perc. acumulada (%)"))
+```
+
+## Medidas resumo
+
+```{r}
+#| label: tbl-resumo-g3
+#| tbl-cap: "Medidas resumo da nota final (G3)."
+#| echo: false
+
+x <- dados$G3
+q <- quantile(x, c(0.25, 0.75), names = FALSE)
+
+media_g3   <- mean(x)
+mediana_g3 <- median(x)
+q1_g3      <- q[1]
+q3_g3      <- q[2]
+dp_g3      <- sd(x)
+aiq_g3     <- IQR(x)
+cv_g3      <- 100 * sd(x) / mean(x)
+
+resumo_g3 <- tibble(
+  Medida  = c("Média", "Mediana", "1º quartil", "3º quartil", "Desvio-padrão",
+              "Amplitude interquartil", "Mínimo", "Máximo", "Coeficiente de variação (%)"),
+  Símbolo = c("x̄", "Md", "Q1", "Q3", "s", "AIQ", "min(x)", "max(x)", "CV"),
+  Valor   = c(media_g3, mediana_g3, q1_g3, q3_g3, dp_g3, aiq_g3, min(x), max(x), cv_g3)
+)
+
+kable(resumo_g3, digits = 2)
+```
+
+Para apoiar a interpretação da forma da distribuição e das observações atípicas, calculei também os limites do critério de Tukey e dois indicadores de assimetria:
+
+```{r}
+#| label: atipicos-g3
+#| echo: false
+
+lim_inf <- q1_g3 - 1.5 * aiq_g3
+lim_sup <- q3_g3 + 1.5 * aiq_g3
+n_atip_inf <- sum(x < lim_inf)
+n_atip_sup <- sum(x > lim_sup)
+
+# Coeficiente de assimetria baseado em momentos
+assim_mom <- mean((x - mean(x))^3) / mean((x - mean(x))^2)^1.5
+# Coeficiente de assimetria de Bowley (baseado em quartis)
+bowley <- (q3_g3 + q1_g3 - 2 * mediana_g3) / aiq_g3
+
+tibble(
+  Indicador = c("Limite inferior (Q1 − 1,5·AIQ)", "Limite superior (Q3 + 1,5·AIQ)",
+                "Nº de valores abaixo do limite inferior", "Nº de valores acima do limite superior",
+                "Assimetria (momentos)", "Assimetria de Bowley (quartis)"),
+  Valor = c(lim_inf, lim_sup, n_atip_inf, n_atip_sup, assim_mom, bowley)
+) |> kable(digits = 2)
+```
+
+## Representações gráficas
+
+```{r}
+#| label: fig-hist-g3
+#| fig-cap: "Histograma da nota final (G3). Cada barra corresponde a um valor inteiro de nota."
+#| echo: false
+
+ggplot(dados, aes(x = G3)) +
+  geom_histogram(breaks = seq(-0.5, 19.5, by = 1), fill = "steelblue", color = "white") +
+  scale_x_continuous(breaks = 0:20) +
+  labs(x = "Nota final (G3, pontos de 0 a 20)",
+       y = "Frequência absoluta (nº de estudantes)")
+```
+
+```{r}
+#| label: fig-box-g3
+#| fig-cap: "Boxplot da nota final (G3). O losango branco indica a média."
+#| fig-width: 4
+#| fig-height: 5
+#| echo: false
+
+ggplot(dados, aes(x = "", y = G3)) +
+  geom_boxplot(fill = "lightsteelblue", width = 0.4, outlier.colour = "firebrick") +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white") +
+  labs(x = NULL, y = "Nota final (G3, pontos de 0 a 20)")
+```
+
+## Interpretação
+
+**Posição central.** A nota final média é de `r fmt(media_g3)` pontos e a mediana é de `r fmt(mediana_g3, 0)` pontos: metade dos estudantes obteve nota até 12. Média e mediana são muito próximas (diferença de apenas `r fmt(abs(media_g3 - mediana_g3))` ponto), o que, à primeira vista, indica uma distribuição aproximadamente simétrica na região central.
+
+**Dispersão e quartis.** O desvio-padrão é de `r fmt(dp_g3)` pontos, com coeficiente de variação de `r fmt(cv_g3, 1)`%, isto é, uma variabilidade moderada em relação à média. O primeiro e o terceiro quartis são `r fmt(q1_g3, 0)` e `r fmt(q3_g3, 0)`; assim, os 50% centrais das notas estão em um intervalo de apenas `r fmt(aiq_g3, 0)` pontos (AIQ). A mediana está exatamente no meio dos dois quartis (coeficiente de Bowley igual a `r fmt(bowley)`), o que reforça a simetria da parte central da distribuição. Pelo histograma, as notas se concentram entre 10 e 14 pontos, com o pico em 10–11.
+
+**Forma, assimetria e valores atípicos.** Apesar da simetria central, a distribuição apresenta **cauda longa à esquerda** (coeficiente de assimetria por momentos de `r fmt(assim_mom)`, negativo). Pelo critério de Tukey, os limites são `r fmt(lim_inf, 0)` e `r fmt(lim_sup, 0)`: há `r n_atip_inf` observações abaixo do limite inferior (as `r sum(x == 0)` notas iguais a zero e uma nota igual a 1) e nenhuma acima do limite superior. As maiores notas observadas (18 e 19) não são atípicas. O boxplot mostra esses pontos isolados na parte inferior. Conforme discutido na seção de qualidade dos dados, os zeros podem corresponder a abandono ou ausência de avaliação, e não a desempenho nulo.
+
+**Adequação das medidas.** A média e o desvio-padrão são sensíveis a valores extremos e são puxados para baixo pelos zeros. Ainda assim, como o número de atípicos é pequeno (cerca de `r fmt(100 * n_atip_inf / length(x), 1)`% dos estudantes), a média ficou muito próxima da mediana. Mediana, quartis e AIQ são medidas **resistentes** e descrevem bem o "estudante típico"; média e desvio-padrão complementam a descrição, mas devem ser lidos considerando a cauda inferior.
+
+# Associação entre duas variáveis qualitativas: `school` e `address`
+
+## Tabela de contingência
+
+```{r}
+#| label: tbl-contingencia
+#| tbl-cap: "Tabela de contingência de escola (linhas) por tipo de residência (colunas), com frequências marginais."
+#| echo: false
+
+tab_cont <- table(Escola = dados$school, Residencia = dados$address)
+as.data.frame.matrix(addmargins(tab_cont)) |> kable()
+```
+
+## Distribuições condicionais
+
+A pergunta é se a composição dos estudantes segundo o tipo de residência é semelhante nas duas escolas. Para respondê-la, comparei a distribuição de `address` **dentro de cada escola**, ou seja, usei **percentuais por linha** onde cada linha soma 100%. Dessa forma, a diferença no número total de estudantes por escola não interfere na comparação. Os percentuais por coluna , distribuição das escolas dentro de cada tipo de residência, respondem a outra pergunta e são apresentados apenas como complemento.
+
+```{r}
+#| label: tbl-pct-linha
+#| tbl-cap: "Percentuais por linha: distribuição do tipo de residência dentro de cada escola (%)."
+#| echo: false
+
+pct_linha <- prop.table(tab_cont, margin = 1) * 100
+pct_linha_m <- cbind(as.data.frame.matrix(pct_linha), Total = rowSums(pct_linha))
+kable(pct_linha_m, digits = 1)
+```
+
+```{r}
+#| label: tbl-pct-coluna
+#| tbl-cap: "Percentuais por coluna (complemento): distribuição das escolas dentro de cada tipo de residência (%)."
+#| echo: false
+
+pct_coluna <- prop.table(tab_cont, margin = 2) * 100
+pct_coluna_m <- rbind(as.data.frame.matrix(pct_coluna), Total = colSums(pct_coluna))
+kable(pct_coluna_m, digits = 1)
+```
+
+## Representação gráfica
+
+Escolhemos **barras empilhadas proporcionais**, pois permitem comparar diretamente a composição de `address` entre as escolas em uma mesma escala (0 a 100%). Complementamos com um gráfico de mosaico, que também mostra o tamanho relativo de cada escola.
+
+```{r}
+#| label: fig-barras-prop
+#| fig-cap: "Distribuição percentual do tipo de residência em cada escola (barras empilhadas proporcionais)."
+#| echo: false
+
+dados |>
+  count(school, address) |>
+  group_by(school) |>
+  mutate(p = n / sum(n)) |>
+  ggplot(aes(x = school, y = p, fill = address)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = paste0(fmt(100 * p, 1), "%")),
+            position = position_stack(vjust = 0.5), color = "white", fontface = "bold") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_manual(values = c(Urbana = "steelblue", Rural = "darkorange")) +
+  labs(x = "Escola", y = "Percentual de estudantes na escola", fill = "Residência")
+```
+
+```{r}
+#| label: fig-mosaico
+#| fig-cap: "Gráfico de mosaico: escola e tipo de residência. A largura das colunas é proporcional ao número de estudantes de cada escola."
+#| echo: false
+
+mosaicplot(tab_cont, color = c("steelblue", "darkorange"), main = "",
+           xlab = "Escola", ylab = "Tipo de residência")
+```
+
+## Grau de associação
+
+Como ambas as variáveis são nominais e a tabela é 2 × 2, usei o **coeficiente V de Cramér**, baseado na estatística qui-quadrado de Pearson **calculada apenas como medida descritiva**, sem teste de hipóteses. O V varia de 0 (ausência de associação) a 1 (associação máxima). Como complemento, calculei o coeficiente de contingência C.
+
+```{r}
+#| label: tbl-associacao-qual
+#| tbl-cap: "Medidas de associação entre escola e tipo de residência."
+#| echo: false
+
+tab_m <- as.matrix(tab_cont)
+n_tot <- sum(tab_m)
+esperado <- outer(rowSums(tab_m), colSums(tab_m)) / n_tot
+qui2 <- sum((tab_m - esperado)^2 / esperado)
+
+V <- sqrt(qui2 / (n_tot * (min(dim(tab_m)) - 1)))
+C <- sqrt(qui2 / (qui2 + n_tot))
+
+tibble(
+  Medida = c("Estatística qui-quadrado (descritiva)", "V de Cramér", "Coeficiente de contingência C"),
+  Valor  = c(qui2, V, C)
+) |> kable(digits = 3)
+```
+
+```{r}
+#| label: dif-pp
+#| echo: false
+
+dif_urb <- pct_linha["GP", "Urbana"] - pct_linha["MS", "Urbana"]
+```
+
+**Conclusão.** A composição por tipo de residência **não é semelhante** nas duas escolas. Na escola GP, `r fmt(pct_linha["GP", "Urbana"], 1)`% dos estudantes moram em área urbana, contra `r fmt(pct_linha["MS", "Urbana"], 1)`% na escola MS, uma diferença de cerca de `r fmt(dif_urb, 1)` pontos percentuais. Em compensação, a escola MS tem proporção bem maior de estudantes de área rural (`r fmt(pct_linha["MS", "Rural"], 1)`% contra `r fmt(pct_linha["GP", "Rural"], 1)`% em GP). O gráfico de barras proporcionais e o mosaico mostram o mesmo padrão. O V de Cramér de `r fmt(V, 3)` indica uma associação de **intensidade moderada** (valores próximos de 0 indicariam independência e próximos de 1, associação forte), coerente com as diferenças marcantes nas proporções condicionais. Tal associação é descritiva e não implica que a escola determine onde o estudante mora, nem o contrário.
+
+# Associação entre duas variáveis quantitativas: `G1` e `G3`
+
+## Diagrama de dispersão
+
+Como `G1` e `G3` são notas inteiras, muitos pontos se sobrepõem; por isso foi aplicado um pequeno deslocamento aleatório (*jitter*) apenas para visualização, sem alterar os dados. A linha tracejada indica a igualdade (`G3 = G1`) e a linha contínua é a reta de mínimos quadrados, usada apenas como resumo visual da tendência.
+
+```{r}
+#| label: fig-disp-g1-g3
+#| fig-cap: "Diagrama de dispersão entre a nota do 1º período (G1) e a nota final (G3), com pequeno deslocamento aleatório nos pontos."
+#| echo: false
+
+set.seed(2024)
+ggplot(dados, aes(x = G1, y = G3)) +
+  geom_jitter(width = 0.2, height = 0.2, alpha = 0.4, color = "steelblue") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray40") +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "firebrick") +
+  labs(x = "Nota do 1º período (G1, pontos de 0 a 20)",
+       y = "Nota final (G3, pontos de 0 a 20)")
+```
+
+**Análise do diagrama.** A associação é **positiva** (estudantes com notas maiores no 1º período tendem a ter notas finais maiores), de **intensidade alta** (os pontos formam uma nuvem estreita em torno da tendência crescente) e de forma aproximadamente **linear**. Os pontos ficam próximos da linha de igualdade, com `G3` em geral ligeiramente acima de `G1`. Chamam atenção os pontos isolados na parte inferior do gráfico: estudantes com `G3 = 0` (e um com `G3 = 1`) apesar de `G1` entre 4 e 11. Esses pontos, discutidos na Etapa 1, destoam do padrão geral.
+
+## Medidas de associação
+
+```{r}
+#| label: tbl-assoc-quant
+#| tbl-cap: "Medidas de associação entre G1 e G3."
+#| echo: false
+
+cov_g1g3 <- cov(dados$G1, dados$G3)
+r_p      <- cor(dados$G1, dados$G3, method = "pearson")
+r_s      <- cor(dados$G1, dados$G3, method = "spearman")
+
+tibble(
+  Medida = c("Covariância Cov(G1, G3)", "Correlação de Pearson (r_P)", "Correlação de Spearman (r_S)"),
+  Valor  = c(cov_g1g3, r_p, r_s)
+) |> kable(digits = 3)
+```
+
+Como verificação de sensibilidade (sem alterar o banco), recalculamos as correlações **excluindo temporariamente** os estudantes com `G3 = 0`:
+
+```{r}
+#| label: sens-zeros
+#| echo: false
+
+sem_zero <- dados |> filter(G3 > 0)
+r_p_sz <- cor(sem_zero$G1, sem_zero$G3, method = "pearson")
+r_s_sz <- cor(sem_zero$G1, sem_zero$G3, method = "spearman")
+
+tibble(
+  Conjunto = c("Todos os estudantes", "Sem os estudantes com G3 = 0"),
+  Pearson  = c(r_p, r_p_sz),
+  Spearman = c(r_s, r_s_sz)
+) |> kable(digits = 3)
+```
+
+**Interpretação.** A covariância (`r fmt(cov_g1g3)`) é positiva, confirmando a direção da associação, mas, como depende das unidades (pontos²), não permite avaliar a intensidade. Já o coeficiente de Pearson, $r_P =$ `r fmt(r_p, 3)`, indica **forte correlação linear positiva**, e o de Spearman, $r_S =$ `r fmt(r_s, 3)`, indica forte associação monotônica positiva. Ambos são coerentes com o padrão visto no diagrama de dispersão. O coeficiente de Spearman é maior que o de Pearson porque ele se baseia nos postos e, portanto, é menos afetado pelos pontos atípicos com `G3` muito baixo, que reduzem a correlação linear. A sensibilidade confirma isso: sem os zeros, o Pearson sobe para `r fmt(r_p_sz, 3)`, e o Spearman muda pouco (`r fmt(r_s_sz, 3)`). Por fim, a correlação **não implica causalidade**: a forte relação entre `G1` e `G3` pode refletir características persistentes dos estudantes e da disciplina, e não um efeito da nota do 1º período sobre a nota final.
+
+# Associação entre variável qualitativa e quantitativa: `school` e `G3`
+
+## Medidas resumo por escola
+
+```{r}
+#| label: tbl-resumo-escola
+#| tbl-cap: "Medidas resumo da nota final (G3) por escola."
+#| echo: false
+
+tab_escola <- dados |>
+  group_by(Escola = school) |>
+  summarise(
+    n = n(),
+    `Média` = mean(G3),
+    Mediana = median(G3),
+    `Desvio-padrão` = sd(G3),
+    Q1 = quantile(G3, 0.25, names = FALSE),
+    Q3 = quantile(G3, 0.75, names = FALSE),
+    AIQ = IQR(G3)
+  )
+
+kable(tab_escola, digits = 2)
+```
+
+## Representações gráficas
+
+```{r}
+#| label: fig-box-escola
+#| fig-cap: "Boxplots lado a lado da nota final (G3) por escola. O losango branco indica a média."
+#| echo: false
+
+ggplot(dados, aes(x = school, y = G3, fill = school)) +
+  geom_boxplot(width = 0.5, outlier.colour = "firebrick", show.legend = FALSE) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white") +
+  scale_fill_manual(values = c(GP = "lightsteelblue", MS = "navajowhite")) +
+  labs(x = "Escola", y = "Nota final (G3, pontos de 0 a 20)")
+```
+
+Como as escolas têm tamanhos diferentes, o histograma por grupo usa **densidade** , e não frequência absoluta, no eixo vertical, o que torna as formas diretamente comparáveis.
+
+```{r}
+#| label: fig-hist-escola
+#| fig-cap: "Histogramas da nota final (G3) por escola, em escala de densidade."
+#| fig-height: 5.5
+#| echo: false
+
+ggplot(dados, aes(x = G3, fill = school)) +
+  geom_histogram(aes(y = after_stat(density)), breaks = seq(-0.5, 19.5, by = 1),
+                 color = "white", show.legend = FALSE) +
+  facet_wrap(~ school, ncol = 1, labeller = labeller(school = c(GP = "Escola GP", MS = "Escola MS"))) +
+  scale_fill_manual(values = c(GP = "steelblue", MS = "darkorange")) +
+  scale_x_continuous(breaks = 0:20) +
+  labs(x = "Nota final (G3, pontos de 0 a 20)", y = "Densidade")
+```
+
+## Comparação das distribuições
+
+Contagem de observações atípicas pelo critério de Tukey, calculado **dentro de cada escola** (o mesmo critério usado pelo boxplot):
+
+```{r}
+#| label: tbl-atipicos-escola
+#| tbl-cap: "Observações potencialmente atípicas de G3 em cada escola (critério de Tukey)."
+#| echo: false
+
+atip_escola <- dados |>
+  group_by(Escola = school) |>
+  mutate(q1 = quantile(G3, 0.25), q3 = quantile(G3, 0.75), aiq = q3 - q1) |>
+  summarise(
+    `Limite inferior` = first(q1 - 1.5 * aiq),
+    `Limite superior` = first(q3 + 1.5 * aiq),
+    `Atípicas abaixo` = sum(G3 < q1 - 1.5 * aiq),
+    `Atípicas acima`  = sum(G3 > q3 + 1.5 * aiq),
+    `Notas iguais a 0` = sum(G3 == 0)
+  )
+
+kable(atip_escola, digits = 1)
+```
+
+```{r}
+#| label: valores-escola
+#| echo: false
+
+gp <- tab_escola |> filter(Escola == "GP")
+ms <- tab_escola |> filter(Escola == "MS")
+```
+
+**Posição central.** A escola GP apresenta desempenho mais alto: média de `r fmt(gp$Média)` e mediana de `r fmt(gp$Mediana, 0)` pontos, contra `r fmt(ms$Média)` e `r fmt(ms$Mediana, 0)` pontos na escola MS. A diferença entre as médias é de cerca de `r fmt(gp$Média - ms$Média)` ponto, e a diferença entre as medianas é de `r fmt(gp$Mediana - ms$Mediana, 0)` pontos.
+
+**Quartis e dispersão.** Os quartis da escola GP (Q1 = `r fmt(gp$Q1, 0)`, Q3 = `r fmt(gp$Q3, 0)`) estão deslocados para cima em relação aos da MS (Q1 = `r fmt(ms$Q1, 0)`, Q3 = `r fmt(ms$Q3, 0)`). A escola MS é mais dispersa: desvio-padrão de `r fmt(ms$"Desvio-padrão")` contra `r fmt(gp$"Desvio-padrão")` em GP, e AIQ de `r fmt(ms$AIQ, 0)` contra `r fmt(gp$AIQ, 0)`. Ou seja, as notas na MS são mais heterogêneas.
+
+**Forma e valores atípicos.** Em ambas as escolas as distribuições têm cauda à esquerda, mas ela é bem mais marcada na MS. Nesta escola, `r atip_escola$"Atípicas abaixo"[2]` estudantes ficam abaixo do limite inferior (incluindo `r atip_escola$"Notas iguais a 0"[2]` zeros), enquanto na GP há `r atip_escola$"Atípicas abaixo"[1]` valores atípicos inferiores, dos quais apenas `r atip_escola$"Notas iguais a 0"[1]` é zero, e `r atip_escola$"Atípicas acima"[1]` atípico superior. Assim, quase todos os zeros do banco se concentram na escola MS, e eles contribuem para a maior dispersão e para a média mais baixa dessa escola. A mediana e os quartis, mais resistentes, também mostram a diferença de posição, de modo que ela não decorre apenas dos zeros.
+
+Portanto, a comparação **não se resume à diferença de médias**: as escolas diferem em posição, em dispersão e na presença de notas muito baixas, e há grande sobreposição entre as duas distribuições, como se vê nos boxplots.
+
+## Grau de associação por meio da variabilidade
+
+Calculamos a variância descritiva (divisor $n$) de `G3` no conjunto total e dentro de cada escola, a variância média ponderada dentro dos grupos e o grau de associação
+
+$$
+R^2 = 1 - \frac{\overline{\text{Var}}_{\text{dentro}}(G3)}{\text{Var}(G3)},
+\qquad
+\overline{\text{Var}}_{\text{dentro}}(G3) = \frac{\sum_{j=1}^{k} n_j\,\text{Var}_j(G3)}{\sum_{j=1}^{k} n_j}.
+$$
+
+```{r}
+#| label: tbl-r2
+#| tbl-cap: "Variâncias de G3 (divisor n) e grau de associação com a escola."
+#| echo: false
+
+var_total  <- var_pop(dados$G3)
+
+var_grupos <- dados |>
+  group_by(Escola = school) |>
+  summarise(nj = n(), media_j = mean(G3), var_j = var_pop(G3))
+
+var_dentro <- sum(var_grupos$nj * var_grupos$var_j) / sum(var_grupos$nj)
+R2         <- 1 - var_dentro / var_total
+
+var_entre  <- sum(var_grupos$nj * (var_grupos$media_j - mean(dados$G3))^2) / sum(var_grupos$nj)
+
+tibble(
+  Quantidade = c("Var(G3), todos os estudantes",
+                 "Var(G3), escola GP", "Var(G3), escola MS",
+                 "Variância média ponderada dentro das escolas",
+                 "Variância entre as médias das escolas",
+                 "R² (proporção)", "R² (%)"),
+  Valor = c(var_total, var_grupos$var_j[1], var_grupos$var_j[2],
+            var_dentro, var_entre, R2, 100 * R2)
+) |> kable(digits = 3)
+```
+
+```{r}
+#| label: checagem-decomposicao
+#| echo: false
+
+all.equal(var_total, var_dentro + var_entre)
+```
+
+**Interpretação.** O valor de $R^2$ é `r fmt(R2, 3)`, ou seja, **`r fmt(100 * R2, 1)`%**: descritivamente, apenas cerca de `r fmt(100 * R2, 0)`% da variabilidade das notas finais está associada às diferenças entre as escolas; os mais de 90% restantes correspondem à variabilidade **dentro** de cada escola. Isso é coerente com o que vi: embora a GP tenha média e mediana mais altas, as distribuições se sobrepõem bastante nos boxplots e nos histogramas, de modo que saber a escola do estudante ajuda pouco a "adivinhar" sua nota. A diferença entre as escolas existe, mas é pequena diante da heterogeneidade das notas dentro de cada uma. Esse $R^2$ é uma medida descritiva de associação, e **não** indica que a escola cause as diferenças de notas: as escolas diferem também em outras características (como a composição por tipo de residência, vista na Etapa 3), que podem se relacionar com as notas.
+
+# Exploração multivariada: `age`, `absences`, `G1`, `G2` e `G3`
+
+```{r}
+#| label: vars-multi
+#| echo: false
+
+vars <- c("age", "absences", "G1", "G2", "G3")
+```
+
+## Comparação das escalas
+
+```{r}
+#| label: tbl-escalas
+#| tbl-cap: "Unidades e ordens de grandeza das variáveis da análise multivariada."
+#| echo: false
+
+tibble(
+  Variável  = vars,
+  Descrição = c("Idade", "Número de faltas", "Nota do 1º período", "Nota do 2º período", "Nota final"),
+  Unidade   = c("anos", "nº de faltas", "pontos (0–20)", "pontos (0–20)", "pontos (0–20)"),
+  Mínimo    = unname(vapply(dados[vars], min,  numeric(1))),
+  Máximo    = unname(vapply(dados[vars], max,  numeric(1))),
+  Média     = unname(vapply(dados[vars], mean, numeric(1))),
+  `Desvio-padrão` = unname(vapply(dados[vars], sd, numeric(1)))
+) |> kable(digits = 2)
+```
+
+As variáveis estão em **unidades e ordens de grandeza diferentes**: `age` varia em poucos anos (15 a 22, desvio-padrão em torno de 1,2), `absences` é uma contagem com amplitude de 0 a 32 e desvio-padrão em torno de 4,6, e as notas variam na escala de 0 a 20, com desvio-padrão entre 2,7 e 3,2. Em análises que combinam variáveis em uma só medida, como o cálculo de **distâncias** entre observações, ou em técnicas baseadas em variância (componentes principais, agrupamento), variáveis de maior variabilidade absoluta passam a **dominar** o resultado simplesmente por causa da escala. A padronização coloca todas as variáveis em uma escala comum (média 0 e desvio-padrão 1), de modo que cada uma contribua de forma comparável. Já o coeficiente de correlação de Pearson não depende da escala, pois é invariante a mudanças lineares de unidade.
+
+## Padronização
+
+Padronizei cada variável por $z_{ij} = (x_{ij} - \bar{x}_j)/s_j$, em que $s_j$ é o desvio-padrão amostral (divisor $n-1$), que é o utilizado pela função `scale()`.
+
+```{r}
+#| label: padronizacao
+#| echo: false
+
+Z <- scale(dados[vars])
+Z_df <- as_tibble(Z)
+```
+
+```{r}
+#| label: tbl-verif-padr
+#| tbl-cap: "Verificação da padronização: média e desvio-padrão das variáveis padronizadas."
+#| echo: false
+
+tibble(
+  Variável = vars,
+  `Média de z` = colMeans(Z),
+  `Desvio-padrão de z` = apply(Z, 2, sd)
+) |> kable(digits = 4)
+```
+
+```{r}
+#| label: checagem-padr
+#| echo: false
+
+max(abs(colMeans(Z))) < 1e-10          # médias ≈ 0
+max(abs(apply(Z, 2, sd) - 1)) < 1e-10  # desvios-padrão ≈ 1
+```
+
+As médias são numericamente iguais a zero, da ordem de $10^{-16}$ ou menos, erro de arredondamento, e os desvios-padrão são iguais a 1, como esperado. A @fig-padr mostra que, após a padronização, as variáveis passam a ter escalas comparáveis.
+
+```{r}
+#| label: fig-padr
+#| fig-cap: "Boxplots das variáveis originais (esquerda) e padronizadas (direita)."
+#| fig-width: 8
+#| echo: false
+
+bind_rows(
+  dados[vars] |> pivot_longer(everything(), names_to = "variavel", values_to = "valor") |>
+    mutate(tipo = "Originais"),
+  Z_df |> pivot_longer(everything(), names_to = "variavel", values_to = "valor") |>
+    mutate(tipo = "Padronizadas")
+) |>
+  mutate(variavel = factor(variavel, levels = vars),
+         tipo = factor(tipo, levels = c("Originais", "Padronizadas"))) |>
+  ggplot(aes(x = variavel, y = valor)) +
+  geom_boxplot(fill = "lightsteelblue") +
+  facet_wrap(~ tipo, scales = "free_y") +
+  labs(x = "Variável", y = "Valor")
+```
+
+## Matriz de correlações
+
+```{r}
+#| label: tbl-cor
+#| tbl-cap: "Matriz de correlações de Pearson entre as variáveis."
+#| echo: false
+
+R <- cor(dados[vars])
+kable(R, digits = 3)
+```
+
+```{r}
+#| label: tbl-pares
+#| tbl-cap: "Pares de variáveis ordenados pela correlação de Pearson."
+#| echo: false
+
+idx <- which(upper.tri(R), arr.ind = TRUE)
+pares <- tibble(
+  `Variável 1` = rownames(R)[idx[, 1]],
+  `Variável 2` = colnames(R)[idx[, 2]],
+  r = R[idx]
+) |> arrange(desc(r))
+
+kable(pares, digits = 3)
+
+par_max  <- pares[1, ]
+par_min  <- pares[nrow(pares), ]
+par_zero <- pares |> arrange(abs(r)) |> slice(1)
+```
+
+**Interpretação.**
+
+- **Maior correlação positiva:** `r par_max$"Variável 1"` e `r par_max$"Variável 2"`, com r = `r fmt(par_max$r, 3)` (correlação muito forte).
+- **Menor correlação:** o par com o menor valor (mais negativo) é `r par_min$"Variável 1"` e `r par_min$"Variável 2"`, com r = `r fmt(par_min$r, 3)`. Já o par com correlação mais próxima de zero (menor em módulo) é `r par_zero$"Variável 1"` e `r par_zero$"Variável 2"`, com r = `r fmt(par_zero$r, 3)`. Em ambos os casos, as associações lineares são fracas.
+- **Variáveis com informação semelhante:** `G1`, `G2` e `G3` são fortemente correlacionadas entre si (todas acima de 0,8), pois medem o mesmo desempenho em momentos sucessivos. Em outras palavras, uma delas pouco acrescenta de informação quando as outras já são conhecidas. Por outro lado, `age` e `absences` têm correlações fracas com as notas (negativas, em módulo abaixo de 0,2) e entre si, trazendo informação em grande parte distinta da contida nas notas.
+
+## Representações multivariadas
+
+```{r}
+#| label: fig-heatmap
+#| fig-cap: "Mapa de calor da matriz de correlações de Pearson."
+#| fig-height: 5
+#| echo: false
+
+as.data.frame(as.table(R)) |>
+  ggplot(aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = fmt(Freq, 2))) +
+  scale_fill_gradient2(low = "firebrick", mid = "white", high = "steelblue",
+                       midpoint = 0, limits = c(-1, 1), name = "Correlação") +
+  scale_y_discrete(limits = rev) +
+  labs(x = NULL, y = NULL)
+```
+
+```{r}
+#| label: fig-pairs
+#| fig-cap: "Matriz de diagramas de dispersão entre as cinco variáveis (pontos semitransparentes)."
+#| fig-width: 8
+#| fig-height: 8
+#| echo: false
+
+pairs(dados[vars], pch = 16, cex = 0.6, gap = 0.4,
+      col = adjustcolor("steelblue", alpha.f = 0.35))
+```
+
+**Interpretação.** O mapa de calor evidencia dois blocos: o bloco das notas (`G1`, `G2`, `G3`), com cores azuis intensas (correlações altas e positivas), e as variáveis `age` e `absences`, com cores muito claras (correlações próximas de zero) e levemente negativas em relação às notas. A matriz de dispersão confirma que a relação entre as notas é aproximadamente linear e crescente, com os pontos concentrados em torno de uma reta, sendo a nuvem `G2` × `G3` a mais estreita. Já `age` e `absences` não mostram padrão claro em relação às notas. Os pontos com nota igual a zero se destacam isolados nos gráficos que envolvem `G3`. Note-se também que `age` assume poucos valores inteiros, produzindo pontos alinhados em colunas, e que `absences` tem muitos valores concentrados em 0 e em números pares, com cauda para valores altos.
+
+## Distâncias entre observações
+
+Calculei as distâncias euclidianas entre todos os pares de estudantes a partir das variáveis **padronizadas**. A observação de referência escolhida é a primeira linha do banco (`obs_ref = 1`), mas o valor pode ser alterado no código.
+
+```{r}
+#| label: distancias
+#| echo: false
+
+rownames(Z) <- seq_len(nrow(Z))
+D <- as.matrix(dist(Z, method = "euclidean"))
+
+obs_ref   <- 1
+d_ref     <- D[obs_ref, -obs_ref]
+mais_prox <- sort(d_ref)[1:3]
+mais_dist <- sort(d_ref, decreasing = TRUE)[1:3]
+
+tab_dist <- bind_rows(
+  tibble(Tipo = "Referência",    Obs = obs_ref, `Distância` = 0),
+  tibble(Tipo = "Mais próxima",  Obs = as.integer(names(mais_prox)), `Distância` = unname(mais_prox)),
+  tibble(Tipo = "Mais distante", Obs = as.integer(names(mais_dist)), `Distância` = unname(mais_dist))
+)
+tab_dist <- bind_cols(tab_dist, dados[tab_dist$Obs, vars])
+```
+
+```{r}
+#| label: tbl-distancias
+#| tbl-cap: "Observação de referência, três observações mais próximas e três mais distantes (valores originais das variáveis)."
+#| echo: false
+
+kable(tab_dist, digits = 2)
+```
+
+**Interpretação.** Duas observações são **próximas** quando, considerando conjuntamente as cinco variáveis (já em escalas comparáveis), seus perfis são parecidos: idades, faltas e notas semelhantes. São **distantes** quando diferem bastante em uma ou várias dessas variáveis ao mesmo tempo. A distância euclidiana resume em um único número essa diferença global. No exemplo, a observação `r obs_ref` tem `G1 = 0`, valor muito baixo (e, portanto, atípico), embora `G2` e `G3` sejam iguais a 11. Por isso, mesmo as observações mais próximas estão a uma distância de `r fmt(mais_prox[1])` a `r fmt(mais_prox[3])` unidades de desvio-padrão, e as mais distantes, a `r fmt(mais_dist[3])` a `r fmt(mais_dist[1])`. As mais distantes têm notas bem mais altas que a referência (entre 13 e 18 pontos nas três notas) e, em dois casos, número de faltas muito elevado (32 e 30), perfis bem diferentes do da observação de referência. Se `obs_ref` for alterado, o texto desta interpretação deve ser revisado.
+
+# Síntese integrada
+
+- **Distribuição de G3.** As notas finais se concentram em torno de 12 pontos, com centro simétrico (média ≈ mediana), mas com cauda longa à esquerda causada por uma pequena quantidade de notas iguais ou próximas de zero. Essas notas, que podem refletir abandono ou ausência de avaliação, tornam a média e o desvio-padrão menos representativos que a mediana e os quartis.
+- **`school` e `address`.** As escolas têm composições bem diferentes quanto ao tipo de residência: a GP é majoritariamente urbana e a MS tem proporções semelhantes de estudantes urbanos e rurais, com leve predominância de rurais. O V de Cramér indica associação moderada.
+- **`G1` e `G3`.** Há forte associação positiva e aproximadamente linear. Estudantes com bom desempenho no 1º período tendem a manter bom desempenho na nota final. Os poucos casos de `G3 = 0` destoam desse padrão e reduzem mais a correlação de Pearson do que a de Spearman.
+- **`school` e `G3`.** A escola GP tem notas mais altas e menos dispersas; a MS tem notas mais baixas, mais heterogêneas e concentra quase todas as notas iguais a zero. Contudo, as distribuições se sobrepõem bastante.
+- **Grau de associação (**$R^2$). Apenas cerca de `r fmt(100 * R2, 1)`% da variabilidade de `G3` está associada, descritivamente, às diferenças entre escolas. A maior parte da variação ocorre dentro das escolas, o que indica que a escola, isoladamente, distingue pouco os estudantes quanto à nota final, embora a diferença de posição e de dispersão entre elas exista.
+- **Exploração multivariada.** `G1`, `G2` e `G3` formam um bloco de variáveis fortemente correlacionadas (informação redundante), enquanto `age` e `absences` têm associação fraca com as notas. A diferença de escalas torna a padronização necessária antes de calcular distâncias entre estudantes.
+- **Limitações.** (i) A análise é descritiva e restrita a esse conjunto de estudantes de duas escolas portuguesas, sem generalização para outras populações; (ii) associações não indicam causalidade e podem refletir variáveis não consideradas (por exemplo, a escola está associada ao tipo de residência); (iii) o significado dos zeros em `G3` é incerto e influencia média, desvio-padrão e correlações; (iv) `G1`, `G2` e `G3` são medidas sucessivas da mesma disciplina, e por isso a alta correlação entre elas é em parte esperada; (v) variáveis ordinais tratadas como numéricas, como `age` e `absences`, têm distribuições discretas com muitos empates.
+
+# Declaração de uso de Inteligência Artificial {#sec-ia}
+
+**1. Ferramenta utilizada.** Utilizamos o **Claude** (modelo de linguagem da Anthropic), por meio da interface de chat, como apoio durante a realização do trabalho.
+
+**2. Partes do trabalho em que a ferramenta foi utilizada.**
+
+- *Organização do relatório:* estrutura do arquivo `index.qmd`, configuração do Quarto (`_quarto.yml`), modelo de `README.md` e orientações para a publicação no GitHub Pages.
+- *Etapa 1:* código para leitura do banco, tabela com o dicionário das variáveis (com tradução dos nomes e das categorias), contagem das variáveis por tipo e código para a verificação da qualidade dos dados.
+- *Etapas 2 a 6:* esboço dos códigos em R para tabelas, medidas resumo, gráficos, medidas de associação, variância dentro dos grupos e $R^2$, padronização, matriz de correlações e distâncias euclidianas.
+- *Interpretações e síntese (Etapas 2 a 7):* rascunhos dos textos de interpretação, posteriormente lidos e ajustados pelo grupo.
+- *Esclarecimento de conceitos:* explicação do critério de Tukey para valores atípicos e de outros critérios (escore z, MAD, cercas externas, entre outros).
+
+**3. Exemplos de comandos enviados à ferramenta.**
+
+- "Estes dois arquivos é o que preciso para realizar o trabalho. Um são as orientações e o outro é a base de dados. Preciso que me ajude a criar o relatório juntamente com os códigos para inserir no R." (com o enunciado em PDF e o arquivo `student-por.csv` anexados).
+- "Qual o código para contar a classificação das variáveis?"
+- "Refaça o código do chunk_dicionário traduzindo as variáveis."
+- "Qual código para avaliar e fazer a parte da qualidade dos dados."
+- "O que é critério de Tukey?" e "Existe outro critério?"
+
+**4. Resultados produzidos pela IA que foram verificados, modificados ou considerados com ressalvas.**
+
+- *Tratamento das notas iguais a zero (`G3 = 0`).* A ferramenta identificou 15 estudantes com nota final zero e sugeriu **mantê-los no banco**, tratando-os como potencialmente atípicos, e não excluí-los. **Verifiquei** essa sugestão com a tabela `tbl-zeros`, que lista os casos, e constatamos que todos têm zero faltas. Como não há informação no banco para afirmar que são erros, adotamos a decisão de manter as observações e discutir a possível interpretação (abandono ou ausência de avaliação) sem afirmar a causa.
+- *Valores calculados nos textos de interpretação.* Como a ferramenta não executou o R, os números usados na redação dos rascunhos foram calculados por ela em outro ambiente (Python). Por isso **os textos foram conferidos** com a saída do próprio relatório, e os valores citados no texto são inseridos por código R *inline* (por exemplo, a média e a mediana de `G3`), de modo que o texto acompanha as tabelas geradas.
+- *Dicionário das variáveis.* As descrições e as escalas das variáveis foram fornecidas pela ferramenta a partir de seu conhecimento prévio da documentação do UCI. **Conferi** cada uma com a página do conjunto de dados e **mantive apenas** as classificações que consideramos coerentes com os conceitos da disciplina.
+
+**5. Como a verificação foi realizada.**
+
+- O arquivo `.qmd` foi renderizado completo no R e verificado que todos os chunks executam sem erros.
+- As medidas resumo foram calculadas no relatório com as saídas de `summary()`, `quantile()`, `sd()`, `cor()` e `table()` aplicadas diretamente aos dados.
+- As contas da Etapa 5 foram conferidas manualmente: a decomposição da variância (`all.equal(var_total, var_dentro + var_entre)`) e o valor de $R^2$.
+- Foi verificado computacionalmente a padronização (médias iguais a 0 e desvios-padrão iguais a 1), no chunk `checagem-padr`.
+- Foram lidas todas as interpretações à luz dos gráficos e das tabelas, corrigindo trechos que não correspondiam ao que foi observado, e revisado o vocabulário estatístico, evitando linguagem causal e de inferência.
+
+Declaro que sou integralmente responsável pelos códigos, cálculos, tabelas, gráficos, interpretações e conclusões apresentados neste relatório.
